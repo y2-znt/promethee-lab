@@ -13,7 +13,7 @@ const EXAMPLES = [
   ["NO SHORTCUTS", "only the work"],
 ];
 const COLORS = { bg: "#0c0a09", text: "#f8f4f0" };
-const LOGO_RATIO = 15 / 104;
+const LOGO_RATIO = 185 / 1248;
 const TEXT_Y = { top: 0.13, middle: 0.5, bottom: 0.85 }; // vertical center of the text block, as a fraction of the height
 
 const state = {
