@@ -29,12 +29,16 @@ const state = {
   tainted: false, // the image blocks canvas export (cross-origin without CORS)
   output: "png",  // what the main button does: png, jpeg, webp or copy
   img: null,
+  // Where the image comes from: a gallery index (selected >= 0), a pasted link, or an uploaded file (neither).
+  selected: -1,
+  link: "",
 };
 
 const DEFAULT_STYLE = { pos: "bottom", textScale: 1, dim: 0.7, zoom: 1 };
 const isDefaultStyle = () => Object.keys(DEFAULT_STYLE).every((key) => state[key] === DEFAULT_STYLE[key]);
 
 const $ = (id) => document.getElementById(id);
+const num = (v, min, max, fallback) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback);
 const canvas = $("cv");
 const ctx = canvas.getContext("2d");
 const frame = $("frame");
@@ -66,6 +70,11 @@ function loadImage(url) {
     img.onerror = reject;
     img.src = url;
   });
+}
+
+async function loadBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }
 }
 
 function loadImagePreviewOnly(url) {
@@ -218,8 +227,9 @@ function changeFormat(next) {
 }
 
 /** Puts an image on the poster. `selected` is the index of the default image it came from, or -1. */
-function useImage(img, { tainted = false, credit = "", message = "", selected = -1 } = {}) {
-  Object.assign(state, { img, ox: 0, oy: 0, tainted, credit });
+function useImage(img, { tainted = false, credit = "", message = "", selected = -1, link = "", file = null, ox = 0, oy = 0 } = {}) {
+  Object.assign(state, { img, ox, oy, tainted, credit, selected, link });
+  if (file) storeFile(file); else clearStoredFile();
   $("credit").value = credit;
   markSelectedThumb(selected);
   draw();
@@ -238,10 +248,10 @@ function renderDefaults() {
     </button>`).join("");
 }
 
-async function selectDefault(index) {
+async function selectDefault(index, view) {
   const item = DEFAULT_IMAGES[index];
   if (!item) return;
-  const options = { credit: item.credit || "", message: item.title, selected: index };
+  const options = { ...view, credit: item.credit || "", message: item.title, selected: index };
   try {
     useImage(await loadImage(item.src), options);
   } catch {
@@ -258,25 +268,30 @@ async function selectDefault(index) {
 
 function useFile(file) {
   if (!file || !file.type.startsWith("image/")) { setStatus("This file is not an image."); return; }
-  loadImage(URL.createObjectURL(file))
-    .then((img) => useImage(img, { message: "Image uploaded: " + file.name }))
+  loadBlob(file)
+    .then((img) => useImage(img, { message: "Image uploaded: " + file.name, file }))
     .catch(() => setStatus("This image is unreadable."));
 }
 
-async function useLink(link) {
-  try { new URL(link); } catch { setStatus("This link is not valid."); return; }
+/** Returns whether the link could be shown. `view` is an optional starting pan, for restoring a session. */
+async function useLink(link, view) {
+  try { new URL(link); } catch { setStatus("This link is not valid."); return false; }
   setStatus("Loading link…");
   try {
-    useImage(await loadImage(link), { message: "Image loaded from the link." });
-    return;
+    useImage(await loadImage(link), { ...view, message: "Image loaded from the link.", link });
+    return true;
   } catch { /* the site refuses canvas copies: fall back to a preview-only image */ }
   try {
     useImage(await loadImagePreviewOnly(link), {
+      ...view,
       tainted: true,
+      link,
       message: "Preview only: this site blocks export. Download the image, then upload it.",
     });
+    return true;
   } catch {
     setStatus("Could not load this link. Make sure it's a direct link to an image.");
+    return false;
   }
 }
 
@@ -361,18 +376,32 @@ function restoreOutput() {
   setOutput(saved);
 }
 
+const setPressed = (groupId, value) =>
+  $(groupId).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === value)));
+
+function syncControls() {
+  setPressed("fmt", state.fmt);
+  document.querySelector(".app").dataset.fmt = state.fmt; // the layout gives wide formats a wider preview
+  setPressed("pos", state.pos);
+  [["dim", state.dim], ["zoom", state.zoom], ["textSize", state.textScale]].forEach(([id, value]) => {
+    $(id).value = Math.round(value * 100);
+    $(id + "Out").textContent = Math.round(value * 100) + "%";
+  });
+  $("logo").checked = state.logo;
+}
+
 $("fmt").addEventListener("click", (e) => {
   const button = e.target.closest("button[data-v]");
   if (!button) return;
-  $("fmt").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
-  document.querySelector(".app").dataset.fmt = button.dataset.v; // the layout gives wide formats a wider preview
+  setPressed("fmt", button.dataset.v);
+  document.querySelector(".app").dataset.fmt = button.dataset.v;
   changeFormat(button.dataset.v);
 });
 
 $("pos").addEventListener("click", (e) => {
   const button = e.target.closest("button[data-v]");
   if (!button) return;
-  $("pos").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+  setPressed("pos", button.dataset.v);
   state.pos = button.dataset.v;
   draw();
 });
@@ -385,37 +414,22 @@ $("example").addEventListener("click", () => {
   draw();
 });
 
-$("dim").addEventListener("input", (e) => {
-  state.dim = e.target.value / 100;
-  $("dimOut").textContent = e.target.value + "%";
-  draw();
-});
-$("zoom").addEventListener("input", (e) => {
-  state.zoom = e.target.value / 100;
-  $("zoomOut").textContent = e.target.value + "%";
-  draw();
-});
-$("textSize").addEventListener("input", (e) => {
-  state.textScale = e.target.value / 100;
-  $("textSizeOut").textContent = e.target.value + "%";
-  draw();
-});
+[["dim", "dim"], ["zoom", "zoom"], ["textSize", "textScale"]].forEach(([id, key]) =>
+  $(id).addEventListener("input", (e) => {
+    state[key] = e.target.value / 100;
+    $(id + "Out").textContent = e.target.value + "%";
+    draw();
+  })
+);
 $("reset").addEventListener("click", () => {
   state.ox = state.oy = 0;
   state.zoom = 1;
-  $("zoom").value = 100;
-  $("zoomOut").textContent = "100%";
+  syncControls();
   draw();
 });
 function resetStyle() {
   Object.assign(state, DEFAULT_STYLE);
-  $("dim").value = 70;
-  $("dimOut").textContent = "70%";
-  $("zoom").value = 100;
-  $("zoomOut").textContent = "100%";
-  $("textSize").value = 100;
-  $("textSizeOut").textContent = "100%";
-  $("pos").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === state.pos)));
+  syncControls();
   draw();
   toast("Style reset to default");
 }
@@ -543,8 +557,103 @@ canvas.addEventListener("pointermove", (e) => {
   canvas.addEventListener(type, () => { drag = null; canvas.classList.remove("drag"); })
 );
 
+// The uploaded file lives in IndexedDB: localStorage is too small for a photo.
+const openDb = () => new Promise((resolve, reject) => {
+  const req = indexedDB.open("promethee-lab", 1);
+  req.onupgradeneeded = () => req.result.createObjectStore("files");
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+
+async function withStore(mode, run) {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("files", mode);
+      const req = run(tx.objectStore("files"));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Writes go through one queue so a clear can never land before the store it follows.
+let storedFile = null;
+let storageQueue = Promise.resolve();
+const queueStorage = (run) => { storageQueue = storageQueue.then(run).catch(() => {}); };
+
+function storeFile(file) {
+  if (file === storedFile) return; // already there (the image was just restored from it)
+  storedFile = file;
+  queueStorage(() => withStore("readwrite", (store) => store.put(file, "upload")));
+}
+
+function clearStoredFile() {
+  if (!storedFile) return;
+  storedFile = null;
+  queueStorage(() => withStore("readwrite", (store) => store.delete("upload")));
+}
+
+const loadStoredFile = () => withStore("readonly", (store) => store.get("upload"));
+
+const SESSION_KEY = "poster-session";
+const SESSION_STATE_KEYS = ["fmt", "pos", "textScale", "dim", "zoom", "logo", "selected", "link", "ox", "oy"];
+
+function saveSession() {
+  const data = { l1: $("l1").value, l2: $("l2").value };
+  SESSION_STATE_KEYS.forEach((key) => { data[key] = state[key]; });
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch { /* storage unavailable: nothing is remembered */ }
+}
+
+addEventListener("pagehide", saveSession);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveSession(); });
+
+function restoreSession() {
+  let data;
+  try { data = JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return {}; }
+  if (!data || typeof data !== "object") return {};
+
+  const slider = (id, value, fallback) => num(value, $(id).min / 100, $(id).max / 100, fallback);
+  if (typeof data.l1 === "string") $("l1").value = data.l1.slice(0, $("l1").maxLength);
+  if (typeof data.l2 === "string") $("l2").value = data.l2.slice(0, $("l2").maxLength);
+  if (typeof data.fmt === "string" && Object.hasOwn(FORMATS, data.fmt)) state.fmt = data.fmt;
+  if (typeof data.pos === "string" && Object.hasOwn(TEXT_Y, data.pos)) state.pos = data.pos;
+  state.textScale = slider("textSize", data.textScale, DEFAULT_STYLE.textScale);
+  state.dim = slider("dim", data.dim, DEFAULT_STYLE.dim);
+  state.zoom = slider("zoom", data.zoom, DEFAULT_STYLE.zoom);
+  if (typeof data.logo === "boolean") state.logo = data.logo;
+  syncControls();
+
+  return {
+    selected: Number.isInteger(data.selected) && data.selected < DEFAULT_IMAGES.length ? data.selected : undefined,
+    link: typeof data.link === "string" ? data.link : "",
+    view: { ox: num(data.ox, -1, 1, 0), oy: num(data.oy, -1, 1, 0) },
+  };
+}
+
+async function restoreImage({ selected, link, view }) {
+  try {
+    if (link) {
+      if (await useLink(link, view)) return;
+    } else if (selected >= 0) {
+      return selectDefault(selected, view);
+    } else if (selected === -1) {
+      const file = await loadStoredFile();
+      if (file) {
+        storedFile = file;
+        useImage(await loadBlob(file), { ...view, file, message: "Previous image restored." });
+        return;
+      }
+    }
+  } catch { /* the stored file is gone or unreadable: fall back to the gallery */ }
+  if (hasDefaults) selectDefault(0);
+}
+
 const hasDefaults = DEFAULT_IMAGES.length > 0;
 restoreOutput();
+const session = restoreSession();
 renderDefaults();
 showSource(hasDefaults ? "images" : "upload"); // with no default images, open on the tab that works
 setEmpty(hasDefaults ? "Pick an image to start." : "Upload an image or paste a link to start.");
@@ -554,5 +663,5 @@ Promise.all([
   document.fonts.load('italic 40px "Instrument Serif"'),
 ]).catch(() => {}).then(() => {
   draw();
-  if (hasDefaults) selectDefault(0);
+  restoreImage(session);
 });
