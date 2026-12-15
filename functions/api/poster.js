@@ -1,5 +1,10 @@
 export async function onRequestPost({ env }) {
-  const count = Number(await env.STATS.get("posters_count"));
-  await env.STATS.put("posters_count", String(count + 1));
-  return new Response(null, { status: 204 });
+  try {
+    const count = Number(await env.STATS.get("posters_count"));
+    await env.STATS.put("posters_count", String(count + 1));
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    console.error("Failed to increment poster count", error);
+    return Response.json({ error: "Internal server error" }, { status: 500 });
+  }
 }
