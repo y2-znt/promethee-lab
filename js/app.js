@@ -328,7 +328,7 @@ function saveBlob(blob, filename) {
 }
 
 function countPoster() {
-  fetch("/api/poster", { method: "POST", keepalive: true }).catch(() => {});
+  fetch("/api/posters", { method: "POST", keepalive: true }).catch(() => {});
 }
 
 async function copyPoster() {
