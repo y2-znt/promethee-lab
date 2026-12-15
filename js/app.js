@@ -327,6 +327,10 @@ function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 4000);
 }
 
+function countPoster() {
+  fetch("/api/posters", { method: "POST", keepalive: true }).catch(() => {});
+}
+
 async function copyPoster() {
   if (!(navigator.clipboard && window.ClipboardItem)) {
     toast("This browser can't copy images. Download it instead.");
@@ -334,6 +338,7 @@ async function copyPoster() {
   }
   try {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": renderPng() })]);
+    countPoster();
     toast("Poster copied to the clipboard");
   } catch {
     toast("Could not copy the poster. Download it instead.");
@@ -353,6 +358,7 @@ async function exportImage() {
     const blob = await renderBlob(output);
     const filename = posterFilename(output.ext);
     saveBlob(blob, filename);
+    countPoster();
     toast(`Downloaded ${filename}`);
   } catch {
     toast("Export failed: this image can't be copied to the canvas. Try another one.");
