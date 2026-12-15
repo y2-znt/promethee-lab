@@ -1,0 +1,7 @@
+name = "promethee-lab"
+pages_build_output_dir = "."
+compatibility_date = "2026-01-01"
+
+[[kv_namespaces]]
+binding = "STATS"
+id = "4ef90f815f134fdeb91fd9add0246786"
